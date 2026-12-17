@@ -46,6 +46,15 @@ fn main() -> std::process::ExitCode {
             cli::print_tools(parsed.json);
             Ok(())
         }
+        Some(cli::Command::Completions { shell }) => {
+            // Rendered whole first: clap_complete panics on a failed write,
+            // and `takt completions zsh | head` closes the pipe early. A
+            // reader that stopped listening is not an error.
+            let mut script = Vec::new();
+            cli::write_completions(*shell, &mut script);
+            let _ = std::io::Write::write_all(&mut std::io::stdout(), &script);
+            Ok(())
+        }
         Some(cli::Command::Auth { command }) => cli::run_auth(config, command),
         _ => cli::run(tools, &parsed),
     };
