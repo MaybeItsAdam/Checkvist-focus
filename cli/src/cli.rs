@@ -225,6 +225,21 @@ pub enum Command {
     /// List the tools this binary exposes.
     Tools,
 
+    /// Print a shell completion script.
+    ///
+    /// Generated from this binary's own command definitions, so it always
+    /// matches the commands and flags it accepts. For example:
+    ///
+    ///   zsh:   takt completions zsh > ~/.zfunc/_takt   (with ~/.zfunc on $fpath)
+    ///   bash:  takt completions bash > ~/.local/share/bash-completion/completions/takt
+    ///   fish:  takt completions fish > ~/.config/fish/completions/takt.fish
+    #[command(verbatim_doc_comment)]
+    Completions {
+        /// The shell to complete for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+
     /// Call a tool by name with raw JSON arguments.
     Call {
         /// Tool name, as listed by `takt tools`.
@@ -862,7 +877,7 @@ pub fn resolve(cli: &Cli) -> Result<(String, Map<String, Value>)> {
     let name = match command {
         // Not tool calls: they configure or introspect this binary rather than
         // touching any data, so they are handled before dispatch.
-        Command::Mcp | Command::Tools | Command::Auth { .. } => {
+        Command::Mcp | Command::Tools | Command::Completions { .. } | Command::Auth { .. } => {
             unreachable!("handled before dispatch")
         }
 
@@ -2457,6 +2472,13 @@ fn format_duration(seconds: i64) -> String {
     } else {
         format!("{minutes}m")
     }
+}
+
+/// Writes the completion script for `shell` to `out`, naming the command
+/// `takt` whatever the binary was invoked as.
+pub fn write_completions(shell: clap_complete::Shell, out: &mut dyn std::io::Write) {
+    use clap::CommandFactory;
+    clap_complete::generate(shell, &mut Cli::command(), "takt", out);
 }
 
 pub fn run(tools: Tools, cli: &Cli) -> Result<()> {

@@ -41,6 +41,7 @@ uuid = { version = "1.24.1", features = ["v4", "v5"] }
 axum = { version = "0.8", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"], optional = true }
 jsonwebtoken = { version = "9", optional = true }
+clap_complete = "4.6.12"
 
 [profile.release]
 strip = true

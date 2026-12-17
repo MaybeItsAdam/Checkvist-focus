@@ -209,6 +209,7 @@ elsewhere for a CLI-only setup.
   auth        Store, check or clear this CLI's Checkvist credentials
   mcp         Run as an MCP stdio server
   tools       List the tools this binary exposes
+  completions Print a shell completion script (bash, zsh, fish, elvish, powershell)
   call        Call a tool by name with raw JSON arguments
 ```
 
@@ -375,6 +376,27 @@ what an assistant did.
 `takt tools --json` prints the definitions as the MCP server's `tools/list`
 returns them, input schemas included. The agent panel reads it to give
 Antigravity the parameters it cannot otherwise see (`docs/agent-panel.md`).
+
+## Shell completion
+
+`takt completions <shell>` prints a completion script generated from the
+binary's own command definitions, so it always matches the commands and flags
+this build accepts, `ws` and `daily` included. Re-run it after updating the CLI.
+
+```bash
+# zsh: any directory on $fpath, then restart the shell
+mkdir -p ~/.zfunc && takt completions zsh > ~/.zfunc/_takt
+# and in ~/.zshrc, before compinit:  fpath=(~/.zfunc $fpath)
+
+# bash (with bash-completion installed)
+takt completions bash > ~/.local/share/bash-completion/completions/takt
+
+# fish
+takt completions fish > ~/.config/fish/completions/takt.fish
+```
+
+It completes commands and flags, not ids: list and task ids still come from
+`takt lists` and `takt ws tree`.
 
 ## As an MCP server
 

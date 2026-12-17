@@ -966,6 +966,31 @@ fn the_clap_definition_is_internally_consistent() {
     Cli::command().debug_assert();
 }
 
+#[test]
+fn completion_scripts_cover_every_shell_and_the_nested_commands() {
+    use clap::ValueEnum;
+    for shell in clap_complete::Shell::value_variants() {
+        let mut out = Vec::new();
+        crate::cli::write_completions(*shell, &mut out);
+        let script = String::from_utf8(out).expect("completion scripts are UTF-8");
+        // Top-level, nested and aliased commands all reach the script.
+        for word in ["dailies", "daily", "ws", "completions"] {
+            assert!(script.contains(word), "{shell:?} script lacks `{word}`");
+        }
+    }
+}
+
+#[test]
+fn completions_parses_a_shell_and_refuses_an_unknown_one() {
+    assert!(matches!(
+        Cli::parse_from(["takt", "completions", "zsh"]).command,
+        Some(crate::cli::Command::Completions {
+            shell: clap_complete::Shell::Zsh
+        })
+    ));
+    assert!(Cli::try_parse_from(["takt", "completions", "tcsh"]).is_err());
+}
+
 // -- the tool surface --------------------------------------------------------
 
 #[test]
