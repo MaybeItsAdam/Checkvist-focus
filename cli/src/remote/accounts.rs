@@ -82,6 +82,15 @@ pub struct SyncServer {
 }
 
 impl SyncServer {
+    /// The account an agent token (`docs/agent-auth.md`) belongs to, as the
+    /// sync server, which keeps the tokens, says. Asked as no device, since
+    /// the device id is derived from the account it answers.
+    pub fn account_of(&self, token: &str) -> Result<Uuid, SyncFail> {
+        let body = self.request("GET", "v1/account", token, None, None)?;
+        account_id(&body)
+            .ok_or_else(|| SyncFail::Other("The sync server didn't say whose token it is.".into()))
+    }
+
     /// One request with the caller's token, as this account's device.
     fn call(
         &self,
@@ -91,11 +100,24 @@ impl SyncServer {
         device: &str,
         body: Option<&str>,
     ) -> Result<String, SyncFail> {
+        self.request(method, path, token, Some(device), body)
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        device: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<String, SyncFail> {
         let url = format!("{}/{path}", self.url.trim_end_matches('/'));
-        let request = ureq::request(method, &url)
+        let mut request = ureq::request(method, &url)
             .timeout(Duration::from_secs(60))
-            .set("Authorization", &format!("Bearer {token}"))
-            .set(DEVICE_HEADER, device);
+            .set("Authorization", &format!("Bearer {token}"));
+        if let Some(device) = device {
+            request = request.set(DEVICE_HEADER, device);
+        }
         let sent = match body {
             Some(body) => request
                 .set("Content-Type", "application/json")
@@ -133,6 +155,15 @@ pub fn entitled(account_body: &str) -> bool {
         .ok()
         .and_then(|body| body.get("subscription")?.get("entitled")?.as_bool())
         .unwrap_or(false)
+}
+
+/// `accountId` from a `GET /v1/account` body.
+pub fn account_id(account_body: &str) -> Option<Uuid> {
+    serde_json::from_str::<serde_json::Value>(account_body)
+        .ok()?
+        .get("accountId")?
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
 }
 
 /// The device id this server is, on `account`.
@@ -438,5 +469,17 @@ mod tests {
         assert!(!entitled(&account(r#"{"required":false,"active":true}"#)));
         assert!(!entitled(r#"{"accountId":"a"}"#));
         assert!(!entitled("not json"));
+    }
+
+    #[test]
+    fn an_account_record_says_whose_it_is() {
+        let id = "6f1c1f9e-2a4b-4c55-9d0e-1a2b3c4d5e6f";
+        assert_eq!(
+            account_id(&format!(r#"{{"accountId":"{id}","devices":[]}}"#)),
+            Uuid::parse_str(id).ok()
+        );
+        assert_eq!(account_id(r#"{"accountId":"nope"}"#), None);
+        assert_eq!(account_id(r#"{"account_id":"x"}"#), None);
+        assert_eq!(account_id("not json"), None);
     }
 }

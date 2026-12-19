@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Agent tokens (docs/agent-auth.md): the user signs in with their Takt
+  account and makes, sees or revokes a token for a developer agent
+  (OpenClaw, Claude Code, Cursor) to send to the hosted MCP server as
+  `Authorization: Bearer takt_pat_…`. The sync server keeps the tokens
+  (`/v1/tokens`, which allows this page's origin through CORS) and only a
+  hash of each; the token itself is shown here once.
+-->
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Takt — Agent tokens</title>
+<style>
+  :root { color-scheme: light dark; --paper: #f7f7f8; --raised: #ffffff; --ink: #1f2026; --muted: #55565b; --border: #dddddf; --accent: #007fff; --danger: #d62246; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #19191d; --raised: #222227; --ink: #ececf0; --muted: #b7b7bb; --border: #323236; } }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 -apple-system, system-ui, Roboto, sans-serif; }
+  main { max-width: 32rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  .muted { color: var(--muted); }
+  .panel { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; margin-top: 1.5rem; }
+  .panel > :first-child { margin-top: 0; } .panel > :last-child { margin-bottom: 0; }
+  button, input, select { font: inherit; }
+  button { display: block; width: 100%; min-height: 44px; margin: .5rem 0; padding: .55rem 1rem; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.small { display: inline; width: auto; min-height: 0; margin: 0; padding: .2rem .6rem; }
+  button.link { display: inline; width: auto; min-height: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
+  input, select { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin: .35rem 0; padding: .5rem .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--paper); color: var(--ink); font-size: 16px; }
+  code.token { display: block; word-break: break-all; padding: .6rem; border: 1px dashed var(--accent); border-radius: 6px; user-select: all; }
+  .or { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; color: var(--muted); font-size: .85rem; }
+  .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+  li { margin: .4rem 0; }
+  .error { color: var(--danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>Agent tokens</h1>
+<p class="muted">For developer agents — OpenClaw, Claude Code, Cursor — that connect to Takt's MCP server with a token instead of signing in. Claude.ai and other assistants that sign in themselves don't need one.</p>
+
+<div class="panel" id="loading"><p class="muted">One moment…</p></div>
+
+<div class="panel" id="signin" hidden>
+  <p>Sign in with your Takt account.</p>
+  <button type="button" data-provider="google">Continue with Google</button>
+  <button type="button" data-provider="apple">Continue with Apple</button>
+  <div class="or">or</div>
+  <form id="password-form">
+    <input type="email" name="email" autocomplete="email" placeholder="Email" required>
+    <input type="password" name="password" autocomplete="current-password" placeholder="Password" required>
+    <button type="submit">Sign in with email</button>
+  </form>
+</div>
+
+<div id="manage" hidden>
+  <div class="panel" id="made" hidden>
+    <p><strong>Copy this token now.</strong> It won't be shown again.</p>
+    <code class="token" id="made-token"></code>
+    <button type="button" id="copy">Copy</button>
+    <p class="muted">Anyone with it can read and change your Takt workspace, as the agent can. Keep it in your agent's config or a secret store, never in a shared repository.</p>
+  </div>
+
+  <div class="panel">
+    <form id="create-form">
+      <label for="name">A name, to know it by</label>
+      <input id="name" name="name" maxlength="80" placeholder="OpenClaw on my PC" required>
+      <label for="days">Lasts</label>
+      <select id="days" name="days">
+        <option value="30">30 days</option>
+        <option value="90" selected>90 days</option>
+        <option value="365">1 year</option>
+      </select>
+      <button type="submit" class="primary">Make a token</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <p><strong>Your tokens</strong></p>
+    <p class="muted" id="none">None yet.</p>
+    <ul id="list"></ul>
+  </div>
+  <p class="muted">Signed in as <span id="who">you</span>. <button type="button" class="link" id="switch">Not you?</button></p>
+</div>
+
+<p class="error" id="problem" role="alert" hidden></p>
+<p class="muted">How to connect: <a href="https://github.com/MaybeItsSoftware/takt/blob/main/docs/agent-auth.md">docs/agent-auth.md</a>. <a href="/privacy/">Privacy policy</a></p>
+</main>
+
+<script type="module">
+  import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
+
+  const SUPABASE_URL = "https://rsckzmldfpfjdrvulwke.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_htC171zOquUGx7bBi8MrIQ_ZuIdqL5U";
+  const SYNC_URL = "https://api.takt.maybeitssoftware.co.uk";
+
+  const $ = (id) => document.getElementById(id);
+  const show = (id) => { for (const panel of ["loading", "signin", "manage"]) $(panel).hidden = panel !== id; };
+  const fail = (message) => { $("problem").textContent = message; $("problem").hidden = false; };
+  const day = (iso) => (iso ? new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "never");
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { flowType: "pkce", detectSessionInUrl: true, persistSession: true },
+  });
+  const params = new URLSearchParams(location.search);
+  if (params.has("code") || params.has("error")) {
+    if (params.get("error_description")) fail(params.get("error_description"));
+    history.replaceState(null, "", location.pathname);
+  }
+
+  async function api(method, path, body) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) { show("signin"); throw new Error("Sign in again."); }
+    const response = await fetch(SYNC_URL + path, {
+      method,
+      headers: { Authorization: `Bearer ${session.access_token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const answer = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(answer.error || `The server answered ${response.status}.`);
+    return answer;
+  }
+
+  async function refresh() {
+    const { tokens } = await api("GET", "/v1/tokens");
+    const list = $("list");
+    list.replaceChildren();
+    $("none").hidden = tokens.length > 0;
+    for (const token of tokens) {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = `${token.name} — ${token.prefix}… · made ${day(token.created_at)} · expires ${day(token.expires_at)} · last used ${day(token.last_used_at)} `;
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "small";
+      revoke.textContent = "Revoke";
+      revoke.addEventListener("click", async () => {
+        if (!confirm(`Revoke "${token.name}"? Anything using it stops working at once.`)) return;
+        try { await api("DELETE", `/v1/tokens/${token.id}`); await refresh(); } catch (error) { fail(error.message); }
+      });
+      item.append(label, revoke);
+      list.append(item);
+    }
+  }
+
+  async function start() {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return show("signin");
+    $("who").textContent = session.user?.email || "you";
+    show("manage");
+    await refresh();
+  }
+
+  $("create-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    $("problem").hidden = true;
+    try {
+      const made = await api("POST", "/v1/tokens", { name: $("name").value, expires_in_days: Number($("days").value) });
+      $("made-token").textContent = made.token;
+      $("made").hidden = false;
+      $("name").value = "";
+      await refresh();
+    } catch (error) { fail(error.message); }
+  });
+  $("copy").addEventListener("click", () => navigator.clipboard.writeText($("made-token").textContent));
+  $("switch").addEventListener("click", async () => { await supabase.auth.signOut({ scope: "local" }); show("signin"); });
+  for (const button of document.querySelectorAll("[data-provider]")) {
+    button.addEventListener("click", async () => {
+      const { error } = await supabase.auth.signInWithOAuth({ provider: button.dataset.provider, options: { redirectTo: location.origin + location.pathname } });
+      if (error) fail(error.message);
+    });
+  }
+  $("password-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.target);
+    const { error } = await supabase.auth.signInWithPassword({ email: String(form.get("email")), password: String(form.get("password")) });
+    if (error) return fail(error.message);
+    $("problem").hidden = true;
+    start().catch((e) => fail(e.message));
+  });
+
+  start().catch((error) => fail(error.message || String(error)));
+</script>
+</body>
+</html>

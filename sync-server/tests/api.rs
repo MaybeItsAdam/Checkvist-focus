@@ -1275,3 +1275,92 @@ async fn a_restore_moves_the_purchase_and_comps_are_left_alone(pool: PgPool) {
     assert_eq!(account["subscription"]["comp"], json!(true));
     assert_eq!(account["subscription"]["entitled"], json!(true));
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn an_agent_token_works_as_a_device_until_revoked(pool: PgPool) {
+    let server = server(pool).await;
+    let (_, session) = server.sign_up("agent@example.com", "Mac").await;
+    let (_, other) = server.sign_up("other@example.com", "Mac").await;
+
+    let (status, made) = server
+        .call("POST", "/v1/tokens", Some(&session), Some(json!({"name": "OpenClaw"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let token = made["token"].as_str().expect("token").to_owned();
+    assert!(token.starts_with("takt_pat_"));
+    let id = made["id"].as_str().expect("id").to_owned();
+
+    // It lists without the secret, and only for its own account.
+    let (_, listed) = server.call("GET", "/v1/tokens", Some(&session), None).await;
+    assert_eq!(listed["tokens"].as_array().expect("list").len(), 1);
+    assert!(!listed.to_string().contains(&token));
+    let (_, others) = server.call("GET", "/v1/tokens", Some(&other), None).await;
+    assert_eq!(others["tokens"], json!([]));
+
+    // As a device: the account, a device of its own, a push and a pull.
+    let (status, account) = server.call("GET", "/v1/account", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{account}");
+    let (_, mine) = server.call("GET", "/v1/account", Some(&session), None).await;
+    assert!(account["accountId"].is_string(), "{account}");
+    assert_eq!(account["accountId"], mine["accountId"]);
+    let device = Uuid::new_v4();
+    let as_device = format!("{token}|{device}");
+    let (status, _) = server
+        .call(
+            "POST",
+            "/v1/devices",
+            Some(&as_device),
+            Some(json!({"id": device, "name": "AI assistants (remote MCP)", "platform": "mcp"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    server.changes(&as_device, "since=0&wait=0").await;
+
+    // Never on the account itself.
+    for (method, uri) in [
+        ("POST", "/v1/tokens"),
+        ("GET", "/v1/tokens"),
+        ("POST", "/v1/account/delete"),
+        ("GET", "/v1/spaces"),
+    ] {
+        let (status, _) = server
+            .call(method, uri, Some(&as_device), Some(json!({"name": "x"})))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+    assert!(server.admin.0.lock().expect("lock").is_empty());
+
+    // Someone else can't revoke it; its owner can, and then it is refused.
+    let (status, _) = server
+        .call("DELETE", &format!("/v1/tokens/{id}"), Some(&other), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = server
+        .call("DELETE", &format!("/v1/tokens/{id}"), Some(&session), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = server.call("GET", "/v1/account", Some(&token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = server
+        .call("GET", "/v1/account", Some(&format!("takt_pat_{}", "0".repeat(64))), None)
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn the_token_page_may_ask_across_origins(pool: PgPool) {
+    let server = server(pool).await;
+    let request = Request::builder()
+        .method("OPTIONS")
+        .uri("/v1/tokens")
+        .header("origin", takt_sync_server::tokens::SITE_ORIGIN)
+        .header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "authorization,content-type")
+        .body(Body::empty())
+        .expect("request");
+    let response = server.app.clone().oneshot(request).await.expect("response");
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        takt_sync_server::tokens::SITE_ORIGIN
+    );
+}

@@ -155,6 +155,67 @@ impl Verifier {
     }
 }
 
+/// What every agent token starts with (`sync-server/src/tokens.rs`).
+pub const AGENT_TOKEN_PREFIX: &str = "takt_pat_";
+/// What a caller through an agent token is called in place of a client id.
+pub const AGENT_TOKEN_CLIENT: &str = "agent-token";
+/// How long a token's account is remembered. Revoking is still immediate in
+/// effect: every call syncs with the token first, and the sync server
+/// refuses a revoked one.
+const AGENT_TOKEN_TTL: Duration = Duration::from_secs(60);
+/// The most tokens remembered at once; past it the memory starts again.
+const AGENT_TOKEN_CACHE: usize = 10_000;
+
+/// Whether `token` is an agent token (a personal access token a user made
+/// for a developer agent, `docs/agent-auth.md`) rather than a Supabase JWT.
+/// The same shape the sync server checks: the prefix and 64 hex characters.
+pub fn is_agent_token(token: &str) -> bool {
+    token.strip_prefix(AGENT_TOKEN_PREFIX).is_some_and(|secret| {
+        secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// Agent tokens are kept by the sync server, which says whose one is
+/// (`GET /v1/account`); this remembers the answer briefly, so a busy agent
+/// doesn't ask before every call.
+#[derive(Default)]
+pub struct AgentTokens {
+    known: RwLock<HashMap<String, (Uuid, Instant)>>,
+}
+
+impl AgentTokens {
+    /// The caller `token` proves: remembered, or else `lookup`'s answer.
+    pub fn caller<E>(
+        &self,
+        token: &str,
+        lookup: impl FnOnce(&str) -> Result<Uuid, E>,
+    ) -> Result<Caller, E> {
+        let remembered = self
+            .known
+            .read()
+            .expect("agent tokens lock")
+            .get(token)
+            .filter(|(_, at)| at.elapsed() < AGENT_TOKEN_TTL)
+            .map(|(account, _)| *account);
+        let account = match remembered {
+            Some(account) => account,
+            None => {
+                let account = lookup(token)?;
+                let mut known = self.known.write().expect("agent tokens lock");
+                if known.len() >= AGENT_TOKEN_CACHE {
+                    known.clear();
+                }
+                known.insert(token.to_owned(), (account, Instant::now()));
+                account
+            }
+        };
+        Ok(Caller {
+            account,
+            client_id: Some(AGENT_TOKEN_CLIENT.to_owned()),
+        })
+    }
+}
+
 /// The token in an `Authorization: Bearer …` header value.
 pub fn bearer(header: Option<&str>) -> Option<&str> {
     header?
@@ -232,6 +293,35 @@ Y0n5D5E5J6BugCwN/1kNn5nOxyExZhNLvA8XCzu2nnaT3ntsZXmuMzvf
         )
         .expect("token");
         assert!(verifier.verify(&hs).is_none());
+    }
+
+    #[test]
+    fn an_agent_token_is_told_from_a_jwt() {
+        let token = format!("takt_pat_{}", "0a".repeat(32));
+        assert!(is_agent_token(&token));
+        assert!(!is_agent_token("takt_pat_abc"));
+        assert!(!is_agent_token(&format!("takt_pat_{}", "g".repeat(64))));
+        assert!(!is_agent_token(&es256("k1", &claims(ISSUER, "authenticated", 600))));
+    }
+
+    #[test]
+    fn an_agent_tokens_account_is_asked_once_then_remembered() {
+        let tokens = AgentTokens::default();
+        let account = Uuid::parse_str(USER).expect("uuid");
+        let asked = std::cell::Cell::new(0);
+        let lookup = |_: &str| -> Result<Uuid, ()> {
+            asked.set(asked.get() + 1);
+            Ok(account)
+        };
+        let caller = tokens.caller("t", lookup).expect("caller");
+        assert_eq!(caller.account, account);
+        assert_eq!(caller.client_id.as_deref(), Some(AGENT_TOKEN_CLIENT));
+        tokens.caller("t", lookup).expect("caller");
+        assert_eq!(asked.get(), 1);
+        // A refusal isn't remembered: the next call asks again.
+        assert!(tokens.caller("u", |_| Err::<Uuid, _>("refused")).is_err());
+        tokens.caller("u", lookup).expect("caller");
+        assert_eq!(asked.get(), 2);
     }
 
     #[test]

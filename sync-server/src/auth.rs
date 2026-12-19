@@ -33,6 +33,9 @@ pub struct Caller {
     pub email: Option<String>,
     /// The device's id, when it sent one.
     pub device: Option<Uuid>,
+    /// The agent token the request came with (`tokens.rs`), when it came
+    /// with one rather than a Supabase sign-in.
+    pub agent_token: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,7 +223,20 @@ pub async fn require_user(
     next: Next,
 ) -> Result<Response> {
     let token = bearer(request.headers()).ok_or(AppError::Unauthorized)?;
-    let (account, email) = state.verifier.verify(token).await?;
+    // An agent token (`tokens.rs`) works only as a device works, never on
+    // the account itself.
+    let (account, email, agent_token) = if crate::tokens::is_agent_token(token) {
+        let (id, account) = crate::tokens::resolve(&state.pool, token).await?;
+        if !crate::tokens::agent_may(request.method(), request.uri().path()) {
+            return Err(AppError::Forbidden(
+                "an agent token can't do this; sign in to Takt".into(),
+            ));
+        }
+        (account, None, Some(id))
+    } else {
+        let (account, email) = state.verifier.verify(token).await?;
+        (account, email, None)
+    };
     let device = device_id(request.headers())?;
     if let Some(device) = device {
         sqlx::query(
@@ -236,6 +252,7 @@ pub async fn require_user(
         account,
         email,
         device,
+        agent_token,
     });
     Ok(next.run(request).await)
 }
