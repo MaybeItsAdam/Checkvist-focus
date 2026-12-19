@@ -76,7 +76,10 @@ pub fn hash(token: &str) -> String {
 pub fn agent_may(method: &Method, path: &str) -> bool {
     matches!(
         (method.as_str(), path),
-        ("GET", "/v1/account") | ("POST", "/v1/devices") | ("POST", "/v1/push") | ("GET", "/v1/changes")
+        ("GET", "/v1/account")
+            | ("POST", "/v1/devices")
+            | ("POST", "/v1/push")
+            | ("GET", "/v1/changes")
     )
 }
 

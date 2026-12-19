@@ -263,7 +263,10 @@ async fn mcp(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bytes
                 Ok(caller) => caller,
                 Err(accounts::SyncFail::Unauthorized) => return unauthorized(&base, true),
                 Err(error) => {
-                    log("warn", &format!("checking an agent token: {}", error.message()));
+                    log(
+                        "warn",
+                        &format!("checking an agent token: {}", error.message()),
+                    );
                     return (
                         StatusCode::BAD_GATEWAY,
                         axum::Json(json!({

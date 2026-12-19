@@ -1283,7 +1283,12 @@ async fn an_agent_token_works_as_a_device_until_revoked(pool: PgPool) {
     let (_, other) = server.sign_up("other@example.com", "Mac").await;
 
     let (status, made) = server
-        .call("POST", "/v1/tokens", Some(&session), Some(json!({"name": "OpenClaw"})))
+        .call(
+            "POST",
+            "/v1/tokens",
+            Some(&session),
+            Some(json!({"name": "OpenClaw"})),
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{made}");
     let token = made["token"].as_str().expect("token").to_owned();
@@ -1300,7 +1305,9 @@ async fn an_agent_token_works_as_a_device_until_revoked(pool: PgPool) {
     // As a device: the account, a device of its own, a push and a pull.
     let (status, account) = server.call("GET", "/v1/account", Some(&token), None).await;
     assert_eq!(status, StatusCode::OK, "{account}");
-    let (_, mine) = server.call("GET", "/v1/account", Some(&session), None).await;
+    let (_, mine) = server
+        .call("GET", "/v1/account", Some(&session), None)
+        .await;
     assert!(account["accountId"].is_string(), "{account}");
     assert_eq!(account["accountId"], mine["accountId"]);
     let device = Uuid::new_v4();
@@ -1342,7 +1349,12 @@ async fn an_agent_token_works_as_a_device_until_revoked(pool: PgPool) {
     let (status, _) = server.call("GET", "/v1/account", Some(&token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _) = server
-        .call("GET", "/v1/account", Some(&format!("takt_pat_{}", "0".repeat(64))), None)
+        .call(
+            "GET",
+            "/v1/account",
+            Some(&format!("takt_pat_{}", "0".repeat(64))),
+            None,
+        )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -1355,7 +1367,10 @@ async fn the_token_page_may_ask_across_origins(pool: PgPool) {
         .uri("/v1/tokens")
         .header("origin", takt_sync_server::tokens::SITE_ORIGIN)
         .header("access-control-request-method", "POST")
-        .header("access-control-request-headers", "authorization,content-type")
+        .header(
+            "access-control-request-headers",
+            "authorization,content-type",
+        )
         .body(Body::empty())
         .expect("request");
     let response = server.app.clone().oneshot(request).await.expect("response");

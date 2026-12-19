@@ -170,9 +170,9 @@ const AGENT_TOKEN_CACHE: usize = 10_000;
 /// for a developer agent, `docs/agent-auth.md`) rather than a Supabase JWT.
 /// The same shape the sync server checks: the prefix and 64 hex characters.
 pub fn is_agent_token(token: &str) -> bool {
-    token.strip_prefix(AGENT_TOKEN_PREFIX).is_some_and(|secret| {
-        secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit())
-    })
+    token
+        .strip_prefix(AGENT_TOKEN_PREFIX)
+        .is_some_and(|secret| secret.len() == 64 && secret.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Agent tokens are kept by the sync server, which says whose one is
@@ -301,7 +301,10 @@ Y0n5D5E5J6BugCwN/1kNn5nOxyExZhNLvA8XCzu2nnaT3ntsZXmuMzvf
         assert!(is_agent_token(&token));
         assert!(!is_agent_token("takt_pat_abc"));
         assert!(!is_agent_token(&format!("takt_pat_{}", "g".repeat(64))));
-        assert!(!is_agent_token(&es256("k1", &claims(ISSUER, "authenticated", 600))));
+        assert!(!is_agent_token(&es256(
+            "k1",
+            &claims(ISSUER, "authenticated", 600)
+        )));
     }
 
     #[test]
