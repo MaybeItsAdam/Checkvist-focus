@@ -169,6 +169,10 @@ pub async fn delete_account(
         .bind(caller.account)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM agent_tokens WHERE account_id = $1")
+        .bind(caller.account)
+        .execute(&mut *tx)
+        .await?;
     // The user goes before the commit: if Supabase refuses, nothing is lost
     // and the app can try again.
     admin

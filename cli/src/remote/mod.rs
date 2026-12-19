@@ -102,6 +102,10 @@ impl Config {
 pub struct AppState {
     pub config: Config,
     pub verifier: Verifier,
+    /// Whose each agent token is, as the sync server said lately.
+    pub agent_tokens: auth::AgentTokens,
+    /// The sync server, asked whose an agent token is.
+    pub sync: SyncServer,
     pub accounts: Accounts,
 }
 
@@ -123,9 +127,14 @@ pub fn state(config: Config) -> Arc<AppState> {
         config.idle,
         config.require_subscription,
     );
+    let sync = SyncServer {
+        url: config.sync_url.clone(),
+    };
     Arc::new(AppState {
         config,
         verifier,
+        agent_tokens: auth::AgentTokens::default(),
+        sync,
         accounts,
     })
 }
@@ -244,8 +253,35 @@ async fn mcp(State(state): State<Arc<AppState>>, headers: HeaderMap, body: Bytes
         let Some(token) = auth::bearer(authorization.as_deref()).map(str::to_owned) else {
             return unauthorized(&base, false);
         };
-        let Some(caller) = state.verifier.verify(&token) else {
-            return unauthorized(&base, true);
+        // An agent token (`docs/agent-auth.md`) is the sync server's to
+        // check; anything else must be a Supabase token for this project.
+        let caller = if auth::is_agent_token(&token) {
+            match state
+                .agent_tokens
+                .caller(&token, |token| state.sync.account_of(token))
+            {
+                Ok(caller) => caller,
+                Err(accounts::SyncFail::Unauthorized) => return unauthorized(&base, true),
+                Err(error) => {
+                    log(
+                        "warn",
+                        &format!("checking an agent token: {}", error.message()),
+                    );
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        axum::Json(json!({
+                            "error": "unavailable",
+                            "message": "Takt couldn't check this token just now. Try again shortly.",
+                        })),
+                    )
+                        .into_response();
+                }
+            }
+        } else {
+            let Some(caller) = state.verifier.verify(&token) else {
+                return unauthorized(&base, true);
+            };
+            caller
         };
         let Ok(message) = serde_json::from_slice::<Value>(&body) else {
             return (

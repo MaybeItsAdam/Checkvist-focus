@@ -23,6 +23,7 @@ pub mod pages;
 pub mod push;
 pub mod realtime;
 pub mod spaces;
+pub mod tokens;
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::routing::{delete, get, post};
@@ -96,6 +97,16 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             auth::require_user,
         ));
+    // Agent tokens (`tokens.rs`): made, listed and revoked by a signed-in
+    // user, also from the site's token page, hence CORS for that one origin.
+    let token_routes = Router::new()
+        .route("/v1/tokens", get(tokens::list).post(tokens::create))
+        .route("/v1/tokens/{id}", delete(tokens::revoke))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_user,
+        ))
+        .layer(tokens::cors());
     Router::new()
         .route("/health", get(health))
         .route("/privacy", get(pages::privacy))
@@ -103,6 +114,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/webhooks/revenuecat", post(billing::revenuecat))
         .merge(data_routes)
         .merge(account_routes)
+        .merge(token_routes)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(CompressionLayer::new().gzip(true))
         .layer(TraceLayer::new_for_http())
